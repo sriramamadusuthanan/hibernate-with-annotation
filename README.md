@@ -25,7 +25,9 @@ src/
  └── java_cls/
       ├── Student.java          (entity class)
       ├── MainConnection.java   (insert)
-      └── FetchAll.java         (read)
+      ├── FetchAll.java         (read)
+      ├── UpdateStudent.java    (update)
+      └── DeleteStudent.java    (delete)
 hib.cfg.xml                     (Hibernate config)
 ```
 
@@ -164,19 +166,53 @@ List<Student> result = q.list();
 ### Update
 ```java
 Transaction tx = se.beginTransaction();
-Student s = se.get(Student.class, 1);
-s.setName("New Name");
-se.update(s);          // optional, since the object is already tracked
-tx.commit();
+Student s = se.get(Student.class, 1);   // load first
+if (s != null) {
+    s.setName("New Name");
+    se.update(s);      // optional, the loaded object is already tracked
+    tx.commit();
+} else {
+    tx.rollback();
+}
 ```
 
 ### Delete
 ```java
 Transaction tx = se.beginTransaction();
 Student s = se.get(Student.class, 1);
-se.delete(s);
+if (s != null) {
+    se.delete(s);      // delete(null) throws an exception
+    tx.commit();
+} else {
+    tx.rollback();
+}
+```
+
+### Update / delete with HQL (no need to load the object)
+```java
+Transaction tx = se.beginTransaction();
+
+int updated = se.createQuery("update Student set name = :n where id = :i")
+        .setParameter("n", "New Name")
+        .setParameter("i", 1)
+        .executeUpdate();
+
+int deleted = se.createQuery("delete from Student where id = :i")
+        .setParameter("i", 2)
+        .executeUpdate();
+
 tx.commit();
 ```
+- `executeUpdate()` returns an **int**: the number of rows affected (`0` means no row matched, not an error).
+- Only for `update` and `delete` queries. Use `list()` or `uniqueResult()` for `from` queries.
+- Must run inside a transaction.
+
+### Never update the primary key
+```java
+Student s = se.get(Student.class, 1);
+s.setId(5);        // error: identifier of an instance was altered from 1 to 5
+```
+Hibernate uses the id as the object's identity, so it can't be changed. Update other fields, or delete the row and save a new one.
 
 > **Reads don't need a transaction. Insert, update and delete do.**
 
@@ -204,7 +240,43 @@ Search by a field that can repeat (name): `list()`.
 
 ---
 
-## 8. Common Errors and Fixes
+## 8. Transactions and Rollback
+
+A transaction groups operations so that **all succeed or none do**.
+
+| | What happens |
+|---|---|
+| `tx.commit()` | Makes all changes permanent |
+| `tx.rollback()` | Cancels all changes since `beginTransaction()` |
+
+- Bank example: take 500 from A, add 500 to B. If the second step fails, rollback undoes the first so data stays consistent.
+- After `commit()` or `rollback()` the transaction is finished. You can't roll back after a successful commit.
+- This is the **A** (Atomicity) in **ACID**: Atomicity, Consistency, Isolation, Durability (a common interview question).
+
+### Standard safe pattern
+```java
+Transaction tx = null;
+try {
+    tx = se.beginTransaction();
+
+    Student s = new Student();
+    s.setName("Sriram");
+    se.save(s);
+
+    tx.commit();
+} catch (Exception e) {
+    if (tx != null) {
+        tx.rollback();     // undo if anything went wrong
+    }
+    e.printStackTrace();
+} finally {
+    se.close();
+}
+```
+
+---
+
+## 9. Common Errors and Fixes
 
 | Error | Cause | Fix |
 |---|---|---|
@@ -215,10 +287,13 @@ Search by a field that can repeat (name): `list()`.
 | `hibernate_sequence doesn't exist` | Default id strategy on MySQL | Use `GenerationType.IDENTITY` |
 | `Communications link failure` | MySQL not running or wrong URL or port | Start MySQL, check the URL |
 | `NonUniqueResultException` | `uniqueResult()` matched more than 1 row | Use `list()` |
+| `identifier of an instance was altered` | Called `setId()` on a loaded object | Never change the primary key |
+| `StaleStateException ... row count: 0` | Updating or deleting a row that doesn't exist | `get()` first and check for `null` |
+| Code runs but DB doesn't change | Forgot `tx.commit()` | Commit after insert, update, delete |
 
 ---
 
-## 9. Git Cheat Sheet
+## 10. Git Cheat Sheet
 
 ```bash
 git clone <url>                  # download a repo
@@ -254,7 +329,7 @@ Not pushed: compiled files and IDE settings. Pushed: source code, config, `pom.x
 
 ---
 
-## 10. Setup Checklist for a New Machine
+## 11. Setup Checklist for a New Machine
 
 1. Install JDK, Eclipse and MySQL.
 2. Clone the repo.
